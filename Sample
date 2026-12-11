@@ -1,37 +1,112 @@
-export function RemoveSeries(id, seriesConfig, seriesId?: string) {
+export function AddNonStackedSeries(id, seriesConfigs: SeriesConfiguration[]) {
     let chartDesc: ChartDescriptor = chartMap[id];
-    if (!chartDesc?.series) return;
+    if (!chartDesc) return;
 
-    const targetId = seriesId ?? seriesConfig?.id;
-    const index = chartDesc.series.findIndex(serie =>
-        targetId
-            ? serie.cfg?.id === targetId
-            : (Utils.CompareKeys(serie.cfg.parameter.key, seriesConfig.parameter.key)
-                && serie.cfg.parameter.pid === seriesConfig.parameter.pid)
-    );
-    if (index === -1) return;
+    let chart = chartDesc.chart as ChartXY;
+    chart.setTitle("")
+        .setSeriesBackgroundFillStyle(blackSolidFill)
+        .setSeriesHighlightOnHover(false);
 
-    const removed = chartDesc.series.splice(index, 1)[0];
-    const axisX = removed.live?.axisX;
-    const axisY = removed.live?.axisY;
+    // Run one-time chart interaction setup BEFORE creating Multi-X axes so secondary axis settings aren't overwritten.
+    if (!(chartDesc as any)._unstackedInitialized) {
+        if (seriesConfigs.length > 0) AddCursorChart(dateOrigin, chart, seriesConfigs[0]);
 
-    if (removed.state?.fixedMarkers) DisposeFixedMarkers(removed.state.fixedMarkers);
-    removed.state?.yMinLabel?.dispose();
-    removed.state?.yMaxLabel?.dispose();
-    removed.state?.widthAlignTick?.dispose();
-    removed.state?.legendTextBox?.dispose();
-    removed.live?.dispose();
-    removed.hist?.dispose();
-    removed.range?.dispose();
-    removed.xy?.dispose();
+        chart.axisY
+            .setAnimationsEnabled(false)
+            .setScrollStrategy(undefined)
+            .setIntervalRestrictions(undefined)
+            .setUserInteractions({
+                restoreDefault: { doubleClick: false },
+                zoom: {
+                    lmb: { drag: false },
+                    rmb: { drag: false },
+                    wheel: { mode: "toward-pointer" },
+                    mmb: { drag: false }
+                },
+                pan: {
+                    lmb: { drag: false },
+                    rmb: {},
+                    mmb: { drag: false }
+                },
+                rectangleZoom: {
+                    lmb: {},
+                    rmb: false,
+                    mmb: false
+                }
+            });
 
-    // Dispose secondary X/Y axes when no remaining series references them.
-    if (chartDesc.cfg?.multipleXAxis && axisX && axisX !== chartDesc.chart.getDefaultAxisX()) {
-        if (!chartDesc.series.some(s => s.live?.axisX === axisX)) axisX.dispose();
+        chart.axisX
+            .setAnimationsEnabled(false)
+            .setScrollStrategy(undefined)
+            .setIntervalRestrictions(undefined);
+
+        SetCustomUserInteractions(chart);
+        SetChartCustomEventListeners(chartDesc);
+        (chartDesc as any)._unstackedInitialized = true;
     }
-    if (!chartDesc.cfg?.sharedY && axisY && axisY !== chartDesc.chart.getDefaultAxisY()) {
-        if (!chartDesc.series.some(s => s.live?.axisY === axisY)) axisY.dispose();
-    }
 
-    if (targetId) CancelRequest(id, targetId);
+    seriesConfigs.forEach((seriesConfig, index, seriesArray) => {
+        let options: PointLineAreaSeriesOptions = {};
+        let yAxis = chart.getDefaultAxisY();
+        if (!chartDesc.cfg.sharedY && chart.getDefaultAxisY() !== undefined) {
+            yAxis = chart.addAxisY({ type: "linear-highPrecision" });
+            yAxis.setStrokeStyle(new SolidLine({
+                thickness: 1,
+                fillStyle: whiteSolidFill
+            }));
+
+            options.yAxis = yAxis;
+        }
+
+        if (chartDesc.cfg.multipleXAxis) {
+            options.xAxis = SetupMultiXAxis(chartDesc, chart, seriesConfig, dateOrigin);
+        }
+
+        let seriesState = new SeriesState();
+        seriesState.showLiveSeries = true;
+
+        let series = new ParamSeries(
+            {
+                live: CreateLiveSeries(dateOrigin, seriesConfig, seriesState, chart, options),
+                range: CreateAreaRangeSeries(dateOrigin, seriesConfig, chart, chartDesc.cfg.areaRange, options),
+                hist: CreateHistSeries(dateOrigin, seriesConfig, chart, chartDesc.cfg.showHist, options)
+            },
+            seriesConfig,
+            seriesState,
+            chart
+        );
+
+        if (chartMap[id].series == undefined) {
+            chartMap[id].series = [];
+        }
+
+        if (!chartDesc.cfg.multipleXAxis) {
+            if (index != seriesArray.length - 1) {
+                series.live.axisX.setThickness(0);
+                series.live.axisX.setTickStrategy(AxisTickStrategies.Empty);
+            } else {
+                // The last chart. Adjust time zone, as LC interprets dateOrigin as local time for x-axis
+                SetXAxisDateTimeTickStrategy(series.live.chart.getDefaultAxisX(), dateOrigin);
+                series.live.chart.getDefaultAxisX().setThickness(40);
+            }
+        }
+
+        chartDesc.series.push(series);
+
+        series.live.axisY.addEventListener('intervalChange', (event) => {
+            // Recreate labels at min and max position
+            AddMinMaxTick(series, series.live.axisY, event.start, event.end);
+        });
+
+        series.live.axisX.addEventListener('intervalChange', (event) => {
+            if (chartDesc.cfg.multipleXAxis) {
+                SyncMultiXAxes(chartDesc, series.live.axisX, event.start, event.end);
+            }
+            let dateOriginTime = dateOrigin.getTime();
+            NotifyTimeBoundariesUpdated(chartDesc, event, dateOriginTime);
+        });
+    });
+
+    AddCustomCalibrationLabels(chartDesc);
+    AddMarkerCallbacks(chartDesc, chart);
 }
