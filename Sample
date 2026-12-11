@@ -1,103 +1,12 @@
-// Computes the X-axis shift needed to keep autoscroll on the live edge; returns 0 if already in view.
-function getAutoscrollDelta(axis: Axis, maxXValue: number, mode: Autoscroll): number {
-    if (axis == null || maxXValue == null) return 0;
-    const currentInterval = axis.getInterval();
-    if (currentInterval.end >= maxXValue) return 0;
-
-    if (mode == Autoscroll.OneThird) {
-        const intervalSize = currentInterval.end - currentInterval.start;
-        const newEnd = maxXValue + intervalSize / 3;
-        return newEnd - currentInterval.end;
+// Finds a series by unique seriesId when provided; falls back to key + pid lookup otherwise.
+export function FindSerieById(chartMap, id, seriesId?: string, key?: ParameterKey, pid?: number): ParamSeries {
+    const chart = chartMap[id];
+    if (!chart?.series) return null;
+    if (seriesId) {
+        return chart.series.find(serie => serie.cfg?.id === seriesId) ?? null;
     }
-    if (mode == Autoscroll.Continuous) {
-        return maxXValue - currentInterval.end;
+    if (key) {
+        return FindSerieByParam(chartMap, id, key, pid);
     }
-    return 0;
-}
-
-export function AddLiveDataToChart(chartMap, chartId, newData: DvTmSample[], continuousAxis: boolean, targetSeriesId?: string) {
-    if (newData === null) {
-        console.log("Received empty DataSet AddLiveDataToChart");
-        return;
-    }
-
-    let chart: ChartDescriptor = chartMap[chartId];
-    if (!chart?.series?.length) return;
-
-    const updatedSeries = new Set<ParamSeries>();
-
-    newData.forEach(sample => {
-        // When targetSeriesId is set (historical backfill in Multi-X), only update that exact series.
-        const matchingSeries = targetSeriesId
-            ? chart.series.filter(x => x.cfg?.id === targetSeriesId)
-            : chart.series.filter(x => Utils.CompareKeys(x.cfg.parameter.key, sample.key));
-
-        if (!matchingSeries.length) return;
-
-        const oolStatus = sample.oolStatus ?? OolStatus.Nominal; //if null, considered as nominal
-        const isValid = (sample.validity ?? 0) == 0; // 0, null and undefined are considered as valid
-
-        const data = {
-            x: sample.timeDif,
-            y: chart.cfg.representation == Representation.Eng ? sample.engValue : sample.rawValue,
-            value: isValid ? (OolValueOffset + oolStatus) : sample.validity, //for coloring
-            validity: sample.validity, //for cursor/marker text
-            oolStatus: oolStatus //for cursor/marker text
-        };
-
-        matchingSeries.forEach(serie => {
-            const maxXValue = serie.live.getXMax();
-            if (continuousAxis && maxXValue != undefined) {
-                // for continuous data only add points at the end of existing series
-                if (sample.timeDif > maxXValue) {
-                    serie.live.appendSample(data);
-                    updatedSeries.add(serie);
-                }
-            } else {
-                serie.live.appendSample(data);
-                updatedSeries.add(serie);
-            }
-        });
-    });
-
-    // Scroll X-axis once per batch; in Multi-X mode measure against the rightmost axis and shift all together.
-    if (chart.cfg.autoscrollEnabled && updatedSeries.size > 0) {
-        if (chart.cfg.multipleXAxis) {
-            let latestAxis: Axis = null;
-            let latestAxisEnd = -Infinity;
-            chart.series.forEach(s => {
-                const end = s.live?.axisX?.getInterval().end;
-                if (end != null && end > latestAxisEnd) {
-                    latestAxisEnd = end;
-                    latestAxis = s.live.axisX;
-                }
-            });
-            let latestDataX = -Infinity;
-            chart.series.forEach(s => {
-                if (s.live?.axisX === latestAxis) {
-                    const xMax = s.live.getXMax();
-                    if (xMax != null && xMax > latestDataX) latestDataX = xMax;
-                }
-            });
-            if (latestAxis && latestDataX > -Infinity) {
-                const delta = getAutoscrollDelta(latestAxis, latestDataX, chart.cfg.autoscroll);
-                if (delta > 0) ShiftMultiXAxes(chart, delta);
-            }
-        } else {
-            const firstUpdatedSeries = updatedSeries.values().next().value as ParamSeries;
-            const axisX = firstUpdatedSeries?.live?.axisX;
-            const maxXValue = firstUpdatedSeries?.live?.getXMax();
-            const delta = getAutoscrollDelta(axisX, maxXValue, chart.cfg.autoscroll);
-            if (delta > 0 && axisX) {
-                const interval = axisX.getInterval();
-                axisX.setInterval({
-                    start: interval.start + delta,
-                    end: interval.end + delta,
-                    stopAxisAfter: false
-                });
-            }
-        }
-    }
-
-    newData = null;
+    return null;
 }
