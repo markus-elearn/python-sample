@@ -1,12 +1,143 @@
-// Finds a series by unique seriesId when provided; falls back to key + pid lookup otherwise.
-export function FindSerieById(chartMap, id, seriesId?: string, key?: ParameterKey, pid?: number): ParamSeries {
-    const chart = chartMap[id];
-    if (!chart?.series) return null;
-    if (seriesId) {
-        return chart.series.find(serie => serie.cfg?.id === seriesId) ?? null;
+
+// Colors an X-axis line and tick labels to match its series in Multiple X-Axis mode.
+export function ApplyXAxisColor(axis: Axis, colorHex?: string) {
+    if (!axis || !colorHex) return;
+    const fill = new SolidFill({ color: ColorHEX(colorHex) });
+    axis.setStrokeStyle(new SolidLine({ thickness: 1, fillStyle: fill }));
+    axis.setTickStrategy(AxisTickStrategies.DateTime, (tickStrategy) =>
+        tickStrategy
+            .setMajorTickStyle(tickStyle => tickStyle
+                .setLabelFillStyle(fill)
+                .setTickStyle(new SolidLine({ thickness: 1, fillStyle: fill })))
+            .setMinorTickStyle(tickStyle => tickStyle
+                .setLabelFillStyle(fill)
+                .setTickStyle(new SolidLine({ thickness: 1, fillStyle: fill })))
+    );
+}
+
+// Tracks each axis's previous interval so relative pan/zoom deltas can be propagated without loops.
+export function SetPrevAxisInterval(axis: Axis, start: number, end: number) {
+    if (axis) (axis as any).__prevInterval = { start, end };
+}
+
+// Propagates relative pan and zoom changes from one X-axis to all other X-axes in Multi-X mode.
+export function SyncMultiXAxes(chartDesc: ChartDescriptor, changedAxis: Axis, newStart: number, newEnd: number) {
+    if (!chartDesc?.cfg?.multipleXAxis || !changedAxis || (chartDesc as any)._syncingMultiX) return;
+
+    const prev = (changedAxis as any).__prevInterval as { start: number; end: number } | undefined;
+    SetPrevAxisInterval(changedAxis, newStart, newEnd);
+    if (!prev) return;
+
+    const prevSpan = prev.end - prev.start;
+    const newSpan = newEnd - newStart;
+    if (prevSpan <= 0 || newSpan <= 0) return;
+
+    const offsetRatio = (newStart - prev.start) / prevSpan;
+    const scale = newSpan / prevSpan;
+
+    (chartDesc as any)._syncingMultiX = true;
+    try {
+        const seen = new Set<Axis>([changedAxis]);
+        chartDesc.series?.forEach(s => {
+            const otherAxis = s.live?.axisX;
+            if (!otherAxis || seen.has(otherAxis)) return;
+            seen.add(otherAxis);
+
+            const other = otherAxis.getInterval();
+            const otherSpan = other.end - other.start;
+            if (otherSpan <= 0) return;
+
+            const targetStart = other.start + offsetRatio * otherSpan;
+            const targetEnd = targetStart + scale * otherSpan;
+            SetPrevAxisInterval(otherAxis, targetStart, targetEnd);
+            otherAxis.setInterval({ start: targetStart, end: targetEnd, animate: false, stopAxisAfter: true });
+        });
+    } finally {
+        (chartDesc as any)._syncingMultiX = false;
     }
-    if (key) {
-        return FindSerieByParam(chartMap, id, key, pid);
+}
+
+// Shifts all Multi-X axes by the same fixed millisecond delta (used by autoscroll).
+export function ShiftMultiXAxes(chartDesc: ChartDescriptor, delta: number) {
+    if (!chartDesc?.series?.length || delta === 0) return;
+
+    (chartDesc as any)._syncingMultiX = true;
+    try {
+        const seen = new Set<Axis>();
+        chartDesc.series.forEach(s => {
+            const axis = s.live?.axisX;
+            if (!axis || seen.has(axis)) return;
+            seen.add(axis);
+
+            const interval = axis.getInterval();
+            const nextStart = interval.start + delta;
+            const nextEnd = interval.end + delta;
+            SetPrevAxisInterval(axis, nextStart, nextEnd);
+            axis.setInterval({ start: nextStart, end: nextEnd, animate: false, stopAxisAfter: false });
+        });
+    } finally {
+        (chartDesc as any)._syncingMultiX = false;
     }
-    return null;
+}
+
+// Configures (or creates) a dedicated X-axis for a series in Multiple X-Axis mode.
+export function SetupMultiXAxis(chartDesc: ChartDescriptor, chart: ChartXY, seriesConfig: SeriesConfiguration, dateOrigin: Date): Axis {
+    const isFirstAxis = (chartDesc.series?.length ?? 0) === 0;
+    const xAxis = isFirstAxis
+        ? chart.getDefaultAxisX()
+        : chart.addAxisX({ type: "linear-highPrecision" });
+
+    if (!isFirstAxis) {
+        SetXAxisDateTimeTickStrategy(xAxis, dateOrigin);
+        xAxis
+            .setScrollStrategy(AxisScrollStrategies.undefined)
+            .setIntervalRestrictions(undefined)
+            .setAnimationsEnabled(false)
+            .setThickness(40)
+            .setUserInteractions({
+                restoreDefault: { doubleClick: false },
+                zoom: {
+                    lmb: { drag: false },
+                    rmb: { drag: false },
+                    wheel: { mode: "toward-pointer" },
+                    mmb: { drag: false }
+                },
+                pan: {
+                    lmb: { drag: false },
+                    rmb: {},
+                    mmb: { drag: false }
+                },
+                rectangleZoom: {
+                    lmb: {},
+                    rmb: false,
+                    mmb: false
+                }
+            });
+        xAxis.formatValue = (value) => FullDateTimeString(new Date(value + dateOrigin.getTime()));
+
+        // Mirror autoscroll pause/resume interactions on dynamically added axes.
+        xAxis.addEventListener('wheel', () => { chartDesc.cfg.autoscrollEnabled = false; });
+        xAxis.addEventListener('click', () => { chartDesc.cfg.autoscrollEnabled = false; });
+        xAxis.addEventListener('contextmenu', () => { chartDesc.cfg.autoscrollEnabled = false; });
+        xAxis.addEventListener('dblclick', () => { chartDesc.cfg.autoscrollEnabled = true; });
+    }
+
+    ApplyXAxisColor(xAxis, seriesConfig.lineColorLiveTmHex);
+
+    const toMs = (v: number | string) => typeof v === 'number' ? v : Date.parse(v);
+    if (seriesConfig.startTime != null && seriesConfig.stopTime != null) {
+        const start = toMs(seriesConfig.startTime) - dateOrigin.getTime();
+        const end = toMs(seriesConfig.stopTime) - dateOrigin.getTime();
+        SetPrevAxisInterval(xAxis, start, end);
+        xAxis.setInterval({ start, end, animate: false, stopAxisAfter: true });
+    } else if (!isFirstAxis) {
+        const defaultInterval = chart.getDefaultAxisX().getInterval();
+        SetPrevAxisInterval(xAxis, defaultInterval.start, defaultInterval.end);
+        xAxis.setInterval({ start: defaultInterval.start, end: defaultInterval.end, animate: false, stopAxisAfter: true });
+    } else {
+        const cur = xAxis.getInterval();
+        SetPrevAxisInterval(xAxis, cur.start, cur.end);
+    }
+
+    return xAxis;
 }
