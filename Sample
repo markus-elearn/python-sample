@@ -45,3 +45,33 @@ function ProcessLiveData() {
         }
     }
 }
+
+--------------------------------------------
+
+/**
+ * This method cancels any underlying historical request for a chart (or specific seriesId)
+ */
+export function CancelRequest(id, seriesId?: string) {
+    if (seriesId) {
+        const key = `${id}_${seriesId}`;
+        const worker = workers[key];
+        if (worker != null) {
+            worker.postMessage({ "type": "cancel" });
+            worker.terminate();
+            delete workers[key];
+        }
+        return;
+    }
+
+    console.log(`Cancelling all plot historical requests for ${id}`);
+    Object.keys(workers).forEach(key => {
+        if (key === id || key.startsWith(`${id}_`)) {
+            const worker = workers[key];
+            if (worker != null) {
+                worker.postMessage({ "type": "cancel" });
+                worker.terminate();
+            }
+            delete workers[key];
+        }
+    });
+}
