@@ -1,204 +1,47 @@
-export function AddNonStackedSeries(id, seriesConfigs: SeriesConfiguration[]) {
-    let chartDesc: ChartDescriptor = chartMap[id];
-    if (!chartDesc) return;
 
-    let chart = chartDesc.chart as ChartXY;
-    chart.setTitle("")
-        .setSeriesBackgroundFillStyle(blackSolidFill)
-        .setSeriesHighlightOnHover(false);
+/**
+ * Group, deduplicate and order live data points and then add them to their corresponding chart
+ */
+function ProcessLiveData() {
+    // copy received data for processing
+    let receivedData = liveData.slice();
+    // empty global array, so it is ready for new live data
+    liveData = [];
 
-    // Run one-time chart interaction setup BEFORE creating Multi-X axes so secondary axis settings aren't overwritten.
-    if (!(chartDesc as any)._unstackedInitialized) {
-        if (seriesConfigs.length > 0) AddCursorChart(dateOrigin, chart, seriesConfigs[0]);
-
-        chart.axisY
-            .setAnimationsEnabled(false)
-            .setScrollStrategy(undefined)
-            .setIntervalRestrictions(undefined)
-            .setUserInteractions({
-                restoreDefault: { doubleClick: false },
-                zoom: {
-                    lmb: { drag: false },
-                    rmb: { drag: false },
-                    wheel: { mode: "toward-pointer" },
-                    mmb: { drag: false }
-                },
-                pan: {
-                    lmb: { drag: false },
-                    rmb: {},
-                    mmb: { drag: false }
-                },
-                rectangleZoom: {
-                    lmb: {},
-                    rmb: false,
-                    mmb: false
+    // group by chartId (and targetSeriesId when present) and deduplicate
+    let receivedDataGrouped = receivedData.reduce((acc, item) => {
+        const groupKey = item.targetSeriesId ? `${item.chartId}::${item.targetSeriesId}` : item.chartId;
+        if (!acc[groupKey]) {
+            acc[groupKey] = {
+                chartId: item.chartId,
+                targetSeriesId: item.targetSeriesId,
+                newData: [],
+                continuousXSeries: true
+            };
+        }
+        acc[groupKey].continuousXSeries = acc[groupKey].continuousXSeries && item.continuousXSeries;
+        item.newData.forEach(itemData => {
+            // skip any sample with null value
+            if (itemData != null && (itemData.engValue != null || itemData.rawValue != null)) {
+                // ignore if duplicated sample
+                if (!acc[groupKey].newData.some(existingItem => DvTmSampleEquals(existingItem, itemData))) {
+                    itemData.timeDif = new Date(Date.parse(itemData.onboardTime)).getTime() - dateOrigin.getTime();
+                    acc[groupKey].newData.push(itemData);
                 }
-            });
-
-        chart.axisX
-            .setAnimationsEnabled(false)
-            .setScrollStrategy(undefined)
-            .setIntervalRestrictions(undefined);
-
-        SetCustomUserInteractions(chart);
-        SetChartCustomEventListeners(chartDesc);
-        (chartDesc as any)._unstackedInitialized = true;
-    }
-
-    seriesConfigs.forEach((seriesConfig, index, seriesArray) => {
-        let options: PointLineAreaSeriesOptions = {};
-        let yAxis = chart.getDefaultAxisY();
-        if (!chartDesc.cfg.sharedY && chart.getDefaultAxisY() !== undefined) {
-            yAxis = chart.addAxisY({ type: "linear-highPrecision" });
-            yAxis.setStrokeStyle(new SolidLine({
-                thickness: 1,
-                fillStyle: whiteSolidFill
-            }));
-
-            options.yAxis = yAxis;
-        }
-
-        if (chartDesc.cfg.multipleXAxis) {
-            options.xAxis = SetupMultiXAxis(chartDesc, chart, seriesConfig, dateOrigin);
-        }
-
-        let seriesState = new SeriesState();
-        seriesState.showLiveSeries = true;
-
-        let series = new ParamSeries(
-            {
-                live: CreateLiveSeries(dateOrigin, seriesConfig, seriesState, chart, options),
-                range: CreateAreaRangeSeries(dateOrigin, seriesConfig, chart, chartDesc.cfg.areaRange, options),
-                hist: CreateHistSeries(dateOrigin, seriesConfig, chart, chartDesc.cfg.showHist, options)
-            },
-            seriesConfig,
-            seriesState,
-            chart
-        );
-
-        if (chartMap[id].series == undefined) {
-            chartMap[id].series = [];
-        }
-
-        if (!chartDesc.cfg.multipleXAxis) {
-            if (index != seriesArray.length - 1) {
-                series.live.axisX.setThickness(0);
-                series.live.axisX.setTickStrategy(AxisTickStrategies.Empty);
-            } else {
-                // The last chart. Adjust time zone, as LC interprets dateOrigin as local time for x-axis
-                SetXAxisDateTimeTickStrategy(series.live.chart.getDefaultAxisX(), dateOrigin);
-                series.live.chart.getDefaultAxisX().setThickness(40);
             }
-        }
-
-        chartDesc.series.push(series);
-
-        series.live.axisY.addEventListener('intervalChange', (event) => {
-            // Recreate labels at min and max position
-            AddMinMaxTick(series, series.live.axisY, event.start, event.end);
         });
+        return acc;
+    }, {});
 
-        series.live.axisX.addEventListener('intervalChange', (event) => {
-            if (chartDesc.cfg.multipleXAxis) {
-                SyncMultiXAxes(chartDesc, series.live.axisX, event.start, event.end);
-            }
-            let dateOriginTime = dateOrigin.getTime();
-            NotifyTimeBoundariesUpdated(chartDesc, event, dateOriginTime);
-        });
-    });
-
-    AddCustomCalibrationLabels(chartDesc);
-    AddMarkerCallbacks(chartDesc, chart);
-}
-
-
-
----------------------------------
-
-
-
-export function SetTimescale(id, start, end) {
-    let chartDesc: ChartDescriptor = chartMap[id];
-    if (!chartDesc?.series?.length) return;
-    let startConverted = start - dateOrigin.getTime();
-    let endConverted = end - dateOrigin.getTime();
-
-    if (chartDesc.cfg?.multipleXAxis) {
-        (chartDesc as any)._syncingMultiX = true;
+    for (const groupKey in receivedDataGrouped) {
+        const group = receivedDataGrouped[groupKey];
+        // order data points
+        group.newData = group.newData.sort(
+            (a: DvTmSample, b: DvTmSample) => a.timeDif - b.timeDif);
         try {
-            const seen = new Set<Axis>();
-            chartDesc.series.forEach(s => {
-                const axis = s.live?.axisX;
-                if (!axis || seen.has(axis)) return;
-                seen.add(axis);
-                SetPrevAxisInterval(axis, startConverted, endConverted);
-                axis.setInterval({ start: startConverted, end: endConverted, animate: false, stopAxisAfter: true });
-            });
-        } finally {
-            (chartDesc as any)._syncingMultiX = false;
+            AddLiveDataToChart(chartMap, group.chartId, group.newData, group.continuousXSeries, group.targetSeriesId);
+        } catch (e) {
+            console.log(`Error adding ${group.newData.length} points to chart ${group.chartId} ${e}`);
         }
-        return;
     }
-
-    let axisX = chartDesc.series[0]?.live.axisX;
-    axisX?.setInterval({ start: startConverted, end: endConverted, animate: false, stopAxisAfter: true });
-}
-
-// Sets the time window on a single series' X-axis without shifting other axes in Multi-X mode.
-export function SetSeriesTimescale(id, seriesId: string, start: number, end: number) {
-    const chartDesc: ChartDescriptor = chartMap[id];
-    const serie = FindSerieById(chartMap, id, seriesId);
-    const axisX = serie?.live?.axisX;
-    if (!chartDesc || !axisX) return;
-
-    const startConverted = start - dateOrigin.getTime();
-    const endConverted = end - dateOrigin.getTime();
-    (chartDesc as any)._syncingMultiX = true;
-    try {
-        SetPrevAxisInterval(axisX, startConverted, endConverted);
-        axisX.setInterval({ start: startConverted, end: endConverted, animate: false, stopAxisAfter: true });
-    } finally {
-        (chartDesc as any)._syncingMultiX = false;
-    }
-}
-
-export function FitX(id) {
-    let chartDesc: ChartDescriptor = chartMap[id];
-    if (chartDesc?.cfg?.multipleXAxis) {
-        (chartDesc as any)._syncingMultiX = true;
-        try {
-            chartDesc.series?.forEach(serie => {
-                const axis = serie.live?.axisX;
-                if (axis) {
-                    axis.fit(false, false);
-                    const interval = axis.getInterval();
-                    SetPrevAxisInterval(axis, interval.start, interval.end);
-                }
-            });
-        } finally {
-            (chartDesc as any)._syncingMultiX = false;
-        }
-    } else {
-        chartDesc?.series?.forEach(serie => serie.live.axisX?.fit(false, false));
-        chartDesc?.series?.[0]?.xy?.axisX?.fit(false, false);
-    }
-    if (chartDesc?.cfg?.autoscroll != null) chartDesc.cfg.autoscrollEnabled = true;
-}
-
-export function FitY(id) {
-    let chartDesc: ChartDescriptor = chartMap[id];
-    chartDesc?.series?.forEach(serie => serie.live.axisY?.fit(false, false));
-    chartDesc?.series?.[0]?.xy?.axisY?.fit(false, false);
-}
-
-export function GetEndTime(id, seriesId?: string): number {
-    const serie = seriesId ? FindSerieById(chartMap, id, seriesId) : chartMap[id]?.series?.[0];
-    let endTime = serie?.live.axisX.getInterval().end;
-    return endTime + dateOrigin.getTime();
-}
-
-export function GetStartTime(id, seriesId?: string): number {
-    const serie = seriesId ? FindSerieById(chartMap, id, seriesId) : chartMap[id]?.series?.[0];
-    let startTime = serie?.live.axisX.getInterval().start;
-    return startTime + dateOrigin.getTime();
 }
