@@ -1,25 +1,7 @@
-private Guid? _selectedSeriesId;
-    private bool _showSeriesTimeDropdown;
-
-    private bool IsMultiX => DisplayObject.Body.MultipleXAxisMode;
-    private DvSeries ActiveSeries => IsMultiX
-        ? (DisplayObject.Body.PlotSeries.FirstOrDefault(s => s.Id == _selectedSeriesId) ?? DisplayObject.Body.PlotSeries.FirstOrDefault())
-        : null;
-
-    private TimeSpan GetTimeSpan() => DisplayObject.Body.TimeIntervalUnit switch
-    {
-        TimeUtils.Interval.Seconds => TimeSpan.FromSeconds(DisplayObject.Body.TimeInterval),
-        TimeUtils.Interval.Minutes => TimeSpan.FromMinutes(DisplayObject.Body.TimeInterval),
-        TimeUtils.Interval.Hours => TimeSpan.FromHours(DisplayObject.Body.TimeInterval),
-        TimeUtils.Interval.Days => TimeSpan.FromDays(DisplayObject.Body.TimeInterval),
-        _ => TimeSpan.Zero
-    };
-
-    private void SyncActiveTimeWindow()
-    {
-        if (ActiveSeries is { } s && s.StartTime != default && s.StopTime != default)
+ if (IsMultiX)
         {
-            _startTime = s.StartTime;
-            _endTime = s.StopTime;
+            DisplayObject.Body.PlotSeries.Where(s => s.StartTime == default || s.StopTime == default).ToList()
+                .ForEach(s => { s.StartTime = _startTime; s.StopTime = _endTime; });
+            _selectedSeriesId ??= DisplayObject.Body.PlotSeries.FirstOrDefault()?.Id;
+            SyncActiveTimeWindow();
         }
-    }
