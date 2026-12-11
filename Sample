@@ -1,37 +1,45 @@
-public void ReCenterTimeSpan(DateTime dateTime)
-    {
+ var keysToAdd = IsMultiX ? actualKeys : actualKeys.Where(key => !DisplayObject.IsDisplaySubscribing(key)).ToList();
+        actualKeys.Where(k => !DisplayObject.IsDisplaySubscribing(k)).Distinct().ToList()
+            .ForEach(key => _liveTmSvc.SubscribeDisplay(key, DisplayId, OnTelemetryUpdate, DisplayObject.SubscriptionType));
+
+
+ List<DvSeries> newSeries = await DisplayObject.AddSeries(keysToAdd);
         if (IsMultiX)
         {
-            var targetStart = dateTime - TimeSpan.FromTicks(GetTimeSpan().Ticks / 2);
-            var delta = ActiveSeries is { } a && a.StartTime != default ? targetStart - a.StartTime : TimeSpan.Zero;
-            DisplayObject.Body.PlotSeries.ForEach(s => s.StartTime = s.StartTime != default ? s.StartTime + delta : targetStart);
-            UpdateTimeSelection();
-            return;
+            newSeries.ForEach(s => { s.StartTime = _startTime; s.StopTime = _endTime; });
+            _selectedSeriesId ??= newSeries.FirstOrDefault()?.Id;
         }
 
 
-   private void UpdateTimeSelection()
+--------------------------------
+
+ [JSInvokable("TimeBoundariesUpdated")]
+    public void TimeBoundariesUpdated(double start, double end, bool autoscrollEnabled, string seriesId = null)
     {
-        if (IsMultiX)
+        var previousStartTime = _startTime;
+        var previousEndTime = _endTime;
+        var newStart = TimeUtils.UnixTimeStampToDateTime(start);
+        var newEnd = TimeUtils.UnixTimeStampToDateTime(end);
+        if (IsMultiX && DisplayObject.Body.PlotSeries.Any())
         {
-            var dur = GetTimeSpan();
-            foreach (var s in DisplayObject.Body.PlotSeries)
+            var changed = (Guid.TryParse(seriesId, out var sid) ? DisplayObject.Body.PlotSeries.FirstOrDefault(s => s.Id == sid) : null) ?? ActiveSeries;
+            var delta = changed != null && changed.StartTime != default ? newStart - changed.StartTime : TimeSpan.Zero;
+            var dur = newEnd - newStart;
+            DisplayObject.Body.PlotSeries.ForEach(s =>
             {
-                if (s.StartTime == default) s.StartTime = _startTime;
+                s.StartTime = s.Id == changed?.Id ? newStart : (s.StartTime != default ? s.StartTime + delta : newStart);
                 s.StopTime = s.StartTime + dur;
-            }
+            });
             SyncActiveTimeWindow();
-            DisplayObject.Body.StartTime = _startTime;
-            DisplayObject.Body.StopTime = _endTime;
-            _ = ApplyMultiXXScales();
-            return;
         }
-
-    private async Task ApplyMultiXXScales()
-    {
-        foreach (var s in DisplayObject.Body.PlotSeries)
+        else
         {
-            await UpdateSeriesTimescale(s.Id, s.StartTime, s.StopTime);
+            _startTime = newStart;
+            _endTime = newEnd;
         }
-    }
+        DisplayObject.Body.AutoscrollEnabled = autoscrollEnabled;
+        DisplayObject.Body.StartTime = _startTime;
+        DisplayObject.Body.StopTime = _endTime;
 
+        var oldInterval = DisplayObject.Body.TimeInterval;
+        ComputeAutoIntervalUnit();
