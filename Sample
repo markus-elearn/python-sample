@@ -1,45 +1,67 @@
- var keysToAdd = IsMultiX ? actualKeys : actualKeys.Where(key => !DisplayObject.IsDisplaySubscribing(key)).ToList();
-        actualKeys.Where(k => !DisplayObject.IsDisplaySubscribing(k)).Distinct().ToList()
-            .ForEach(key => _liveTmSvc.SubscribeDisplay(key, DisplayId, OnTelemetryUpdate, DisplayObject.SubscriptionType));
 
+    private void StartTimeChanged(ChangeEventArgs args) => StartTimeChanged(args, ActiveSeries);
 
- List<DvSeries> newSeries = await DisplayObject.AddSeries(keysToAdd);
-        if (IsMultiX)
-        {
-            newSeries.ForEach(s => { s.StartTime = _startTime; s.StopTime = _endTime; });
-            _selectedSeriesId ??= newSeries.FirstOrDefault()?.Id;
-        }
-
-
---------------------------------
-
- [JSInvokable("TimeBoundariesUpdated")]
-    public void TimeBoundariesUpdated(double start, double end, bool autoscrollEnabled, string seriesId = null)
+    private void OnSeriesStartTimeChanged(DvSeries series, ChangeEventArgs args)
     {
-        var previousStartTime = _startTime;
-        var previousEndTime = _endTime;
-        var newStart = TimeUtils.UnixTimeStampToDateTime(start);
-        var newEnd = TimeUtils.UnixTimeStampToDateTime(end);
-        if (IsMultiX && DisplayObject.Body.PlotSeries.Any())
-        {
-            var changed = (Guid.TryParse(seriesId, out var sid) ? DisplayObject.Body.PlotSeries.FirstOrDefault(s => s.Id == sid) : null) ?? ActiveSeries;
-            var delta = changed != null && changed.StartTime != default ? newStart - changed.StartTime : TimeSpan.Zero;
-            var dur = newEnd - newStart;
-            DisplayObject.Body.PlotSeries.ForEach(s =>
-            {
-                s.StartTime = s.Id == changed?.Id ? newStart : (s.StartTime != default ? s.StartTime + delta : newStart);
-                s.StopTime = s.StartTime + dur;
-            });
-            SyncActiveTimeWindow();
-        }
-        else
-        {
-            _startTime = newStart;
-            _endTime = newEnd;
-        }
-        DisplayObject.Body.AutoscrollEnabled = autoscrollEnabled;
-        DisplayObject.Body.StartTime = _startTime;
-        DisplayObject.Body.StopTime = _endTime;
+        _selectedSeriesId = series.Id;
+        StartTimeChanged(args, series);
+    }
 
-        var oldInterval = DisplayObject.Body.TimeInterval;
-        ComputeAutoIntervalUnit();
+    private void StartTimeChanged(ChangeEventArgs args, DvSeries targetSeries)
+    {
+        try
+        {
+            if (DateTime.TryParse(args?.Value?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var newStartTime))
+            {
+                if (_startTimeDebounceTimer != null)
+                {
+                    _startTimeDebounceTimer.Dispose();
+                }
+
+                _startTimeDebounceTimer = new Timer(StartTimeDebounceTime);
+                _startTimeDebounceTimer.Elapsed += (sender, e) =>
+                {
+                    var utcStart = newStartTime.ToUniversalTime();
+                    _startTimeDebounceTimer.Dispose();
+                    if (IsMultiX && targetSeries != null)
+                    {
+                        _ = InvokeAsync(async () =>
+                        {
+                            targetSeries.StartTime = utcStart;
+                            targetSeries.StopTime = utcStart + GetTimeSpan();
+                            SyncActiveTimeWindow();
+                            DisplayObject.Body.StartTime = _startTime;
+                            DisplayObject.Body.StopTime = _endTime;
+                            await UpdateSeriesTimescale(targetSeries.Id, targetSeries.StartTime, targetSeries.StopTime);
+                            await CancelRequestInterop(targetSeries.Id.ToString());
+                            var scid = await _satDbService.GetScidByName(targetSeries.Parameter.Key.Sat, _context.AllSeats);
+                            if (scid != null)
+                            {
+                                var fk = new DvFullParamKey { mnemonic = targetSeries.Parameter.Key.Mnemonic, seat = targetSeries.Parameter.Key.Seat, sat = targetSeries.Parameter.Key.Sat, scid = scid.Value, pid = (uint)targetSeries.Parameter.Pid };
+                                _histReqInProgress.Add(fk);
+                                await RequestSeriesInterop(targetSeries, fk, DisplayObject.Body.RequestType);
+                            }
+                            DisplayUnsaved();
+                            _sessionManager.UpdateDisplay(DisplayObject);
+                            StateHasChanged();
+                        });
+                    }
+                    else
+                    {
+                        _startTime = utcStart;
+                        UpdateTimeSelection();
+                    }
+                };
+                _startTimeDebounceTimer.Enabled = true;
+                _startTimeDebounceTimer.Start();
+            }
+            else
+            {
+                Console.WriteLine("Invalid date time input: " + args?.Value?.ToString());
+            }
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine($"ERROR: Plot|StartTimeChanged {e.Message}");
+        }
+    }
