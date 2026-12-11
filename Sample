@@ -1,67 +1,58 @@
-
-    private void StartTimeChanged(ChangeEventArgs args) => StartTimeChanged(args, ActiveSeries);
-
-    private void OnSeriesStartTimeChanged(DvSeries series, ChangeEventArgs args)
+    private async Task SetChartMode(PlotChartMode mode)
     {
-        _selectedSeriesId = series.Id;
-        StartTimeChanged(args, series);
-    }
+        if (mode == CurrentChartMode) return;
 
-    private void StartTimeChanged(ChangeEventArgs args, DvSeries targetSeries)
-    {
-        try
+        if (DisplayObject.Body.MultipleXAxisMode || mode == PlotChartMode.MultipleXAxes)
         {
-            if (DateTime.TryParse(args?.Value?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var newStartTime))
-            {
-                if (_startTimeDebounceTimer != null)
-                {
-                    _startTimeDebounceTimer.Dispose();
-                }
+            _renderInProgress = true;
+            CancelRequest(false);
+            if (mode != PlotChartMode.Stacked) _syncCursorEnabled = false;
 
-                _startTimeDebounceTimer = new Timer(StartTimeDebounceTime);
-                _startTimeDebounceTimer.Elapsed += (sender, e) =>
-                {
-                    var utcStart = newStartTime.ToUniversalTime();
-                    _startTimeDebounceTimer.Dispose();
-                    if (IsMultiX && targetSeries != null)
-                    {
-                        _ = InvokeAsync(async () =>
-                        {
-                            targetSeries.StartTime = utcStart;
-                            targetSeries.StopTime = utcStart + GetTimeSpan();
-                            SyncActiveTimeWindow();
-                            DisplayObject.Body.StartTime = _startTime;
-                            DisplayObject.Body.StopTime = _endTime;
-                            await UpdateSeriesTimescale(targetSeries.Id, targetSeries.StartTime, targetSeries.StopTime);
-                            await CancelRequestInterop(targetSeries.Id.ToString());
-                            var scid = await _satDbService.GetScidByName(targetSeries.Parameter.Key.Sat, _context.AllSeats);
-                            if (scid != null)
-                            {
-                                var fk = new DvFullParamKey { mnemonic = targetSeries.Parameter.Key.Mnemonic, seat = targetSeries.Parameter.Key.Seat, sat = targetSeries.Parameter.Key.Sat, scid = scid.Value, pid = (uint)targetSeries.Parameter.Pid };
-                                _histReqInProgress.Add(fk);
-                                await RequestSeriesInterop(targetSeries, fk, DisplayObject.Body.RequestType);
-                            }
-                            DisplayUnsaved();
-                            _sessionManager.UpdateDisplay(DisplayObject);
-                            StateHasChanged();
-                        });
-                    }
-                    else
-                    {
-                        _startTime = utcStart;
-                        UpdateTimeSelection();
-                    }
-                };
-                _startTimeDebounceTimer.Enabled = true;
-                _startTimeDebounceTimer.Start();
+            DisplayObject.Body.StackedMode = mode == PlotChartMode.Stacked;
+            DisplayObject.Body.SharedYAxis = mode == PlotChartMode.UnstackedSharedY || mode == PlotChartMode.MultipleXAxes;
+            DisplayObject.Body.MultipleXAxisMode = mode == PlotChartMode.MultipleXAxes;
+
+            if (IsMultiX)
+            {
+                DisplayObject.Body.PlotSeries.ForEach(s => { s.StartTime = _startTime; s.StopTime = _endTime; });
+                _selectedSeriesId = DisplayObject.Body.PlotSeries.FirstOrDefault()?.Id;
             }
             else
             {
-                Console.WriteLine("Invalid date time input: " + args?.Value?.ToString());
+                SyncActiveTimeWindow();
+                DisplayObject.DeduplicateSeriesKeepFirst();
+                _selectedSeriesId = null;
+                _showSeriesTimeDropdown = false;
             }
+
+            await DisposePlot();
+            await CreatePlot();
+            await AddSeries(DisplayObject.Body.PlotSeries);
+            if (IsMultiX) await ApplyMultiXXScales(); else UpdateXAxisScale(_startTime, _endTime);
+            UpdateYAxisScale();
+            SetCursorInterop();
+            SetMinMaxValuesVisibleInterop();
+            _ = ApplyAutoscrollConfig();
+            _ = _applyFontSize();
+            _legendComponent?.RenderLegend();
+            Request(RequestDebounceTimeMs, DisplayObject.Body.RequestType);
+            DisplayUnsaved();
+            _sessionManager.UpdateDisplay(DisplayObject);
+            _renderInProgress = false;
+            StateHasChanged();
+            return;
         }
-        catch (Exception e)
+
+        var targetStacked = mode == PlotChartMode.Stacked;
+        var targetSharedY = mode == PlotChartMode.UnstackedSharedY;
+
+        if (DisplayObject.Body.StackedMode != targetStacked)
         {
-            Console.WriteLine($"ERROR: Plot|StartTimeChanged {e.Message}");
+            DisplayObject.Body.SharedYAxis = targetSharedY;
+            await ToggleStackedMode();
+        }
+        else if (DisplayObject.Body.SharedYAxis != targetSharedY)
+        {
+            await ToggleSharedYAxisMode();
         }
     }
