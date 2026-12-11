@@ -1,44 +1,25 @@
-<div class="d-flex align-items-stretch position-relative">
-                <div class="plot-datetime-picker-container bg-black border-white-solid" title="X axis start datetime">
-                    <input class="plot-datetime-picker-element-clickable"
-                           @onchange="@StartTimeChanged"
-                           type="datetime-local" step="1"
-                           value="@_startTime.ToString("yyyy-MM-ddTHH:mm:ss.sss")"
-                           style="text-white plot-datetime-picker-element-text" />
-                    <input class="text-white plot-datetime-picker-element-text"
-                           @onchange="@StartTimeChanged"
-                           size="20" type="text" value="@_startTime.ToString(TimeUtils.FullDateTimeStringFormat)" />
-                </div>
-                @if (IsMultiX && DisplayObject.Body.PlotSeries.Count > 0)
-                {
-                    <button type="button" class="btn btn-outline-dark py-0 px-1 border-white text-white"
-                            style="font-size: @(AppContext.UserSettings(AppContext.UserSettingsTypes.PlotControlsFontSize))px;"
-                            title="Per-series Start Times" @onclick="() => _showSeriesTimeDropdown = !_showSeriesTimeDropdown">
-                        <a class="bi @(_showSeriesTimeDropdown ? "bi-caret-up-fill" : "bi-caret-down-fill")"></a>
-                    </button>
-                    @if (_showSeriesTimeDropdown)
-                    {
-                        <div class="bg-dark border border-white rounded p-1 position-absolute"
-                             style="bottom: 100%; left: 0; z-index: 1050; min-width: 240px; max-height: 260px; overflow-y: auto;">
-                            @foreach (var s in DisplayObject.Body.PlotSeries)
-                            {
-                                var row = s;
-                                var seriesStart = row.StartTime != default ? row.StartTime : _startTime;
-                                <div class="d-flex align-items-center py-1 px-1 rounded @(ActiveSeries?.Id == row.Id ? "bg-secondary" : "")"
-                                     style="cursor: pointer;" title="@($"{row.Parameter.Key.Sat} - {row.Parameter.Key.Mnemonic}")"
-                                     @onclick="() => { _selectedSeriesId = row.Id; SyncActiveTimeWindow(); }">
-                                    <span class="bi bi-circle-fill mr-2" style="color: @row.LineColorLiveTmHex; font-size: 10px;"></span>
-                                    <div class="plot-datetime-picker-container bg-black border-white-solid flex-fill" @onclick:stopPropagation="true">
-                                        <input class="plot-datetime-picker-element-clickable" type="datetime-local" step="1"
-                                               value="@seriesStart.ToString("yyyy-MM-ddTHH:mm:ss.sss")" style="text-white plot-datetime-picker-element-text"
-                                               @onchange="@(args => OnSeriesStartTimeChanged(row, args))" />
-                                        <input class="text-white plot-datetime-picker-element-text" size="20" type="text"
-                                               value="@seriesStart.ToString(TimeUtils.FullDateTimeStringFormat)"
-                                               @onchange="@(args => OnSeriesStartTimeChanged(row, args))" />
-                                    </div>
-                                </div>
-                            }
-                        </div>
-                    }
-                }
-            </div>
+private Guid? _selectedSeriesId;
+    private bool _showSeriesTimeDropdown;
+
+    private bool IsMultiX => DisplayObject.Body.MultipleXAxisMode;
+    private DvSeries ActiveSeries => IsMultiX
+        ? (DisplayObject.Body.PlotSeries.FirstOrDefault(s => s.Id == _selectedSeriesId) ?? DisplayObject.Body.PlotSeries.FirstOrDefault())
+        : null;
+
+    private TimeSpan GetTimeSpan() => DisplayObject.Body.TimeIntervalUnit switch
+    {
+        TimeUtils.Interval.Seconds => TimeSpan.FromSeconds(DisplayObject.Body.TimeInterval),
+        TimeUtils.Interval.Minutes => TimeSpan.FromMinutes(DisplayObject.Body.TimeInterval),
+        TimeUtils.Interval.Hours => TimeSpan.FromHours(DisplayObject.Body.TimeInterval),
+        TimeUtils.Interval.Days => TimeSpan.FromDays(DisplayObject.Body.TimeInterval),
+        _ => TimeSpan.Zero
+    };
+
+    private void SyncActiveTimeWindow()
+    {
+        if (ActiveSeries is { } s && s.StartTime != default && s.StopTime != default)
+        {
+            _startTime = s.StartTime;
+            _endTime = s.StopTime;
+        }
+    }
