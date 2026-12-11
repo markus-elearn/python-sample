@@ -1,77 +1,508 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Microsoft.JSInterop;
+using SharedLib.Types.DvTmDisplays;
+using SharedLib.Types.LiveTm;
+using SharedLib.Utils;
+using AppContext = FleetVisionUI.Services.AppContext;
 
-/**
- * Group, deduplicate and order live data points and then add them to their corresponding chart
- */
-function ProcessLiveData() {
-    // copy received data for processing
-    let receivedData = liveData.slice();
-    // empty global array, so it is ready for new live data
-    liveData = [];
+namespace FleetVisionUI.Pages.FleetVision.Charts.Plot
+{
+    /* This partial class will just be used to group all the logic related to jsinterop. Hiding all the invokedsyncs from the razor part */
+    public partial class Plot
+    {
+        private IJSObjectReference _jsChart;
 
-    // group by chartId (and targetSeriesId when present) and deduplicate
-    let receivedDataGrouped = receivedData.reduce((acc, item) => {
-        const groupKey = item.targetSeriesId ? `${item.chartId}::${item.targetSeriesId}` : item.chartId;
-        if (!acc[groupKey]) {
-            acc[groupKey] = {
-                chartId: item.chartId,
-                targetSeriesId: item.targetSeriesId,
-                newData: [],
-                continuousXSeries: true
-            };
-        }
-        acc[groupKey].continuousXSeries = acc[groupKey].continuousXSeries && item.continuousXSeries;
-        item.newData.forEach(itemData => {
-            // skip any sample with null value
-            if (itemData != null && (itemData.engValue != null || itemData.rawValue != null)) {
-                // ignore if duplicated sample
-                if (!acc[groupKey].newData.some(existingItem => DvTmSampleEquals(existingItem, itemData))) {
-                    itemData.timeDif = new Date(Date.parse(itemData.onboardTime)).getTime() - dateOrigin.getTime();
-                    acc[groupKey].newData.push(itemData);
+        private async Task CreatePlot()
+        {
+            // Create new plot on given element id
+            if (DisplayObject.Body.StackedMode)
+            {
+                try
+                {
+                    _jsChart = await _jsRuntime.InvokeAsync<IJSObjectReference>("PlotStubs.CreateStackedPlot",
+                        _dotNetRef, _plotDivId, AppContext.LightningChartLicense,
+                        DisplayObject.Body.PlotSeries.Count, DisplayObject.Body.GlobalConfig);
+                }
+                catch (JSException ex)
+                {
+                    Console.WriteLine("There was an error initializing the stacked plot");
+                    Console.WriteLine(ex);
                 }
             }
-        });
-        return acc;
-    }, {});
-
-    for (const groupKey in receivedDataGrouped) {
-        const group = receivedDataGrouped[groupKey];
-        // order data points
-        group.newData = group.newData.sort(
-            (a: DvTmSample, b: DvTmSample) => a.timeDif - b.timeDif);
-        try {
-            AddLiveDataToChart(chartMap, group.chartId, group.newData, group.continuousXSeries, group.targetSeriesId);
-        } catch (e) {
-            console.log(`Error adding ${group.newData.length} points to chart ${group.chartId} ${e}`);
-        }
-    }
-}
-
---------------------------------------------
-
-/**
- * This method cancels any underlying historical request for a chart (or specific seriesId)
- */
-export function CancelRequest(id, seriesId?: string) {
-    if (seriesId) {
-        const key = `${id}_${seriesId}`;
-        const worker = workers[key];
-        if (worker != null) {
-            worker.postMessage({ "type": "cancel" });
-            worker.terminate();
-            delete workers[key];
-        }
-        return;
-    }
-
-    console.log(`Cancelling all plot historical requests for ${id}`);
-    Object.keys(workers).forEach(key => {
-        if (key === id || key.startsWith(`${id}_`)) {
-            const worker = workers[key];
-            if (worker != null) {
-                worker.postMessage({ "type": "cancel" });
-                worker.terminate();
+            else
+            {
+                try
+                {
+                    _jsChart = await _jsRuntime.InvokeAsync<IJSObjectReference>("PlotStubs.CreateUnstackedPlot",
+                        _dotNetRef, _plotDivId, AppContext.LightningChartLicense,
+                        DisplayObject.Body.GlobalConfig);
+                }
+                catch (JSException ex)
+                {
+                    Console.WriteLine("There was an error initializing the non stacked plot");
+                    Console.WriteLine(ex);
+                }
             }
-            delete workers[key];
         }
-    });
+
+        private async Task DisposePlot()
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.Dispose", _plotDivId);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine($"There was an error trying to dispose a plot chart {ex.Message}");
+            }
+        }
+
+        private async Task AddSeries(List<DvSeries> series)
+        {
+            try
+            {
+                if (DisplayObject.Body.StackedMode)
+                {
+                    await _jsRuntime.InvokeVoidAsync("PlotStubs.AddStackedSeries", _plotDivId,
+                        series);
+                }
+                else
+                {
+                    await _jsRuntime.InvokeVoidAsync("PlotStubs.AddNonStackedSeries", _plotDivId,
+                        series);
+                }
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to add a new dataseries");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private void RemoveAllPlotSamples()
+        {
+            try
+            {
+                DisplayObject.Body.PlotSeries.ForEach(s => s.DownsamplingMethod = "");
+                _jsRuntime.InvokeVoidAsync("PlotStubs.ClearData", _plotDivId);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error clearing data");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private void SetCursorInterop()
+        {
+            try
+            {
+                _ = _jsRuntime.InvokeVoidAsync("PlotStubs.SetCursor", _plotDivId, _cursorEnabled);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error toggling the chart cursor");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private void SetSyncCursorInterop()
+        {
+            try
+            {
+                _ = _jsRuntime.InvokeVoidAsync("PlotStubs.ShowSynchronizedCursor", _plotDivId, _syncCursorEnabled);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error toggling the chart synchronized cursor");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private void SetMinMaxValuesVisibleInterop()
+        {
+            try
+            {
+                _ = _jsRuntime.InvokeVoidAsync("PlotStubs.SetMinMaxValues", _plotDivId, _minMaxValuesVisible);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error toggling the chart min/max value");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task PurgeHistorical()
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.PurgeHistorical", _plotDivId);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to clear historical data");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private Task RequestSeriesInterop(DvSeries series, DvFullParamKey paramKey, DvPlotDisplayData.HistRequestType requestType)
+            => RequestInterop(
+                new List<DvFullParamKey> { paramKey },
+                requestType,
+                series.StartTime != default ? series.StartTime : _startTime,
+                series.StopTime != default ? series.StopTime : _endTime,
+                series.Id.ToString());
+
+        private async Task RequestInterop(
+            List<DvFullParamKey> paramsToRequest,
+            DvPlotDisplayData.HistRequestType requestType,
+            DateTime? startTime = null,
+            DateTime? endTime = null,
+            string seriesId = null)
+        {
+            var startMs = TimeUtils.ToUnixEpochMilli(startTime ?? _startTime);
+            var endMs = TimeUtils.ToUnixEpochMilli(endTime ?? _endTime);
+
+            try
+            {
+                switch (requestType)
+                {
+                    case DvPlotDisplayData.HistRequestType.Downsampled:
+                        /* downsampling */
+                        await _jsRuntime.InvokeVoidAsync("PlotStubs.Request", _plotDivId,
+                            AppContext.TmtBaseUrl, AppContext.TmtBusName, _dotNetRef,
+                            AppContext.ClientId,
+                            false,
+                            paramsToRequest,
+                            startMs, endMs,
+                            true, null, false, TargetSampleMultiplier, seriesId);
+                        break;
+                    case DvPlotDisplayData.HistRequestType.ByLvl:
+                        /* level */
+                        await _jsRuntime.InvokeVoidAsync("PlotStubs.Request", _plotDivId,
+                            AppContext.TmtBaseUrl, AppContext.TmtBusName, _dotNetRef,
+                            AppContext.ClientId,
+                            false,
+                            paramsToRequest,
+                            startMs, endMs,
+                            false, _level, false, 0, seriesId);
+                        break;
+                    case DvPlotDisplayData.HistRequestType.Raw:
+                        /* raw */
+                        await _jsRuntime.InvokeVoidAsync("PlotStubs.Request", _plotDivId,
+                            AppContext.TmtBaseUrl, AppContext.TmtBusName, _dotNetRef,
+                            AppContext.ClientId,
+                            false,
+                            paramsToRequest,
+                            startMs, endMs,
+                            false, null, true, 0, seriesId);
+                        break;
+                }
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to request historical data");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task CancelRequestInterop(string seriesId = null)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(seriesId))
+                    await _jsRuntime.InvokeVoidAsync("PlotStubs.CancelRequest", _plotDivId);
+                else
+                    await _jsRuntime.InvokeVoidAsync("PlotStubs.CancelRequest", _plotDivId, seriesId);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Plot|CancelRequest|jsInterop: Error calling CancelRequest {ex.Message}");
+            }
+        }
+
+        private async Task ApplySharedYConfig()
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetSharedYEnabled", _plotDivId, DisplayObject.Body.SharedYAxis);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply Y Axis configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task ShowLiveSeries(bool value)
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.ShowLiveSeries", _plotDivId, value);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply show live series configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task ApplySetHistoricalConfig()
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetHistoricalEnabled", _plotDivId, DisplayObject.Body.ShowHist);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply historical configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task ApplyRangeAreaConfig()
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetRangeAreaEnabled", _plotDivId, DisplayObject.Body.ShowRangeArea);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply Y Axis configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task ApplyHideHistLabelConfig()
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.HideHistoricalLabel", _plotDivId, DisplayObject.Body.HideHistLabel);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply show/hide historical plot label configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task ApplyAutoscrollConfig(bool toggle = false)
+        {
+            if (toggle) DisplayObject.Body.AutoscrollEnabled = !DisplayObject.Body.AutoscrollEnabled;
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetAutoscroll", _plotDivId, DisplayObject.Body.AutoscrollEnabled, DisplayObject.Body.Autoscroll);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply autoscroll configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task ApplyLiveSerieColorConfig(DvSeries series)
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetLiveSerieColor", _plotDivId, series.Parameter, series.LineColorLiveTmHex, series.Id.ToString());
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply live serie color configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task ApplyHistSerieColorConfig(DvSeries series)
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetHistSerieColor", _plotDivId, series.Parameter, series.LineColorHistTmHex, series.Id.ToString());
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply historical serie color configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task ApplySeriesThicknessConfig(DvSeries series)
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetSeriesThickness", _plotDivId, series.Parameter, series.LineThickness, series.Id.ToString());
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply series line thickness configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task ApplyPointSizeConfig(DvSeries series)
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetPointSize", _plotDivId, series.Parameter, series.PointSize, series.Id.ToString());
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply series point thickness configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task ApplyCalibrationConfiguration()
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetCalibEnabled", _plotDivId, DisplayObject.Body.ShowCalibrationYAxis);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply Y axis configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task _applyFontSize()
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetFontSize", ChartFontSize, false);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"Plot|ShouldRender|jsInterop: Error calling PlotStubs.SetFontSize {e.Message}");
+            }
+        }
+
+        private async Task FitX()
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.FitX", _plotDivId);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"PlotStubs.FitX Error: {e.Message}");
+            }
+        }
+
+        private async Task FitY()
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.FitY", _plotDivId);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"PlotStubs.FitY Error: {e.Message}");
+            }
+        }
+
+        private async Task<(double ymin, double ymax)?> GetYScale(DvSeries series)
+        {
+            try
+            {
+                var yscale = await _jsRuntime.InvokeAsync<double[]>("PlotStubs.GetYScale", _plotDivId, series.Parameter, series.Id.ToString());
+                if (yscale != null && yscale.Length > 1)
+                {
+                    return (ymin: yscale[0], ymax: yscale[1]);
+                }
+
+                return null;
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to get Y axis scale configuration");
+                Console.WriteLine(ex);
+                return null;
+            }
+        }
+
+        private async Task ApplyYScale(DvSeries series, bool useSeriesAutoscale, double? yMin = null, double? yMax = null)
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetYScale", _plotDivId, series.Parameter,
+                    useSeriesAutoscale ? series.Autoscale : false, yMin ?? series.YMin, yMax ?? series.YMax, series.Id.ToString());
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply Y axis scale configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private void UpdateXAxisScale(DateTime startTime, DateTime endTime)
+        {
+            try
+            {
+                _ = _jsRuntime.InvokeVoidAsync("PlotStubs.SetTimeScale", _plotDivId,
+                    TimeUtils.ToUnixEpochMilli(startTime), TimeUtils.ToUnixEpochMilli(endTime));
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply X axis scale configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task UpdateSeriesTimescale(Guid seriesId, DateTime startTime, DateTime endTime)
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetSeriesTimescale", _plotDivId, seriesId.ToString(),
+                    TimeUtils.ToUnixEpochMilli(startTime), TimeUtils.ToUnixEpochMilli(endTime));
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply per-series X axis scale configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task UpdateRepresentation(SelectableRepr repr)
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetRepresentation", _plotDivId, repr);
+            }
+            catch (JSException ex)
+            {
+                Console.WriteLine("There was an error trying to apply X axis scale configuration");
+                Console.WriteLine(ex);
+            }
+        }
+
+        private async Task<int> GetXAxisLength()
+        {
+            var length = 0;
+            try
+            {
+                length = await _jsRuntime.InvokeAsync<int>("PlotStubs.GetXAxisLength", _plotDivId);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"PlotStubs.GetXAxisLength error (_plotDivId) {e.Message}");
+            }
+
+            return length;
+        }
+
+        private async Task AddLiveData(List<DvTmSample> newSamples)
+        {
+            try
+            {
+                await _jsRuntime.InvokeVoidAsync("PlotStubs.OnLiveData", _plotDivId, newSamples, true);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"PlotStubs.OnLiveData could not send samples to display {_plotDivId} {e.Message}");
+            }
+        }
+    }
 }
