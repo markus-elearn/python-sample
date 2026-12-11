@@ -110,3 +110,95 @@ export function AddNonStackedSeries(id, seriesConfigs: SeriesConfiguration[]) {
     AddCustomCalibrationLabels(chartDesc);
     AddMarkerCallbacks(chartDesc, chart);
 }
+
+
+
+---------------------------------
+
+
+
+export function SetTimescale(id, start, end) {
+    let chartDesc: ChartDescriptor = chartMap[id];
+    if (!chartDesc?.series?.length) return;
+    let startConverted = start - dateOrigin.getTime();
+    let endConverted = end - dateOrigin.getTime();
+
+    if (chartDesc.cfg?.multipleXAxis) {
+        (chartDesc as any)._syncingMultiX = true;
+        try {
+            const seen = new Set<Axis>();
+            chartDesc.series.forEach(s => {
+                const axis = s.live?.axisX;
+                if (!axis || seen.has(axis)) return;
+                seen.add(axis);
+                SetPrevAxisInterval(axis, startConverted, endConverted);
+                axis.setInterval({ start: startConverted, end: endConverted, animate: false, stopAxisAfter: true });
+            });
+        } finally {
+            (chartDesc as any)._syncingMultiX = false;
+        }
+        return;
+    }
+
+    let axisX = chartDesc.series[0]?.live.axisX;
+    axisX?.setInterval({ start: startConverted, end: endConverted, animate: false, stopAxisAfter: true });
+}
+
+// Sets the time window on a single series' X-axis without shifting other axes in Multi-X mode.
+export function SetSeriesTimescale(id, seriesId: string, start: number, end: number) {
+    const chartDesc: ChartDescriptor = chartMap[id];
+    const serie = FindSerieById(chartMap, id, seriesId);
+    const axisX = serie?.live?.axisX;
+    if (!chartDesc || !axisX) return;
+
+    const startConverted = start - dateOrigin.getTime();
+    const endConverted = end - dateOrigin.getTime();
+    (chartDesc as any)._syncingMultiX = true;
+    try {
+        SetPrevAxisInterval(axisX, startConverted, endConverted);
+        axisX.setInterval({ start: startConverted, end: endConverted, animate: false, stopAxisAfter: true });
+    } finally {
+        (chartDesc as any)._syncingMultiX = false;
+    }
+}
+
+export function FitX(id) {
+    let chartDesc: ChartDescriptor = chartMap[id];
+    if (chartDesc?.cfg?.multipleXAxis) {
+        (chartDesc as any)._syncingMultiX = true;
+        try {
+            chartDesc.series?.forEach(serie => {
+                const axis = serie.live?.axisX;
+                if (axis) {
+                    axis.fit(false, false);
+                    const interval = axis.getInterval();
+                    SetPrevAxisInterval(axis, interval.start, interval.end);
+                }
+            });
+        } finally {
+            (chartDesc as any)._syncingMultiX = false;
+        }
+    } else {
+        chartDesc?.series?.forEach(serie => serie.live.axisX?.fit(false, false));
+        chartDesc?.series?.[0]?.xy?.axisX?.fit(false, false);
+    }
+    if (chartDesc?.cfg?.autoscroll != null) chartDesc.cfg.autoscrollEnabled = true;
+}
+
+export function FitY(id) {
+    let chartDesc: ChartDescriptor = chartMap[id];
+    chartDesc?.series?.forEach(serie => serie.live.axisY?.fit(false, false));
+    chartDesc?.series?.[0]?.xy?.axisY?.fit(false, false);
+}
+
+export function GetEndTime(id, seriesId?: string): number {
+    const serie = seriesId ? FindSerieById(chartMap, id, seriesId) : chartMap[id]?.series?.[0];
+    let endTime = serie?.live.axisX.getInterval().end;
+    return endTime + dateOrigin.getTime();
+}
+
+export function GetStartTime(id, seriesId?: string): number {
+    const serie = seriesId ? FindSerieById(chartMap, id, seriesId) : chartMap[id]?.series?.[0];
+    let startTime = serie?.live.axisX.getInterval().start;
+    return startTime + dateOrigin.getTime();
+}
