@@ -1,7 +1,37 @@
- if (IsMultiX)
+public void ReCenterTimeSpan(DateTime dateTime)
+    {
+        if (IsMultiX)
         {
-            DisplayObject.Body.PlotSeries.Where(s => s.StartTime == default || s.StopTime == default).ToList()
-                .ForEach(s => { s.StartTime = _startTime; s.StopTime = _endTime; });
-            _selectedSeriesId ??= DisplayObject.Body.PlotSeries.FirstOrDefault()?.Id;
-            SyncActiveTimeWindow();
+            var targetStart = dateTime - TimeSpan.FromTicks(GetTimeSpan().Ticks / 2);
+            var delta = ActiveSeries is { } a && a.StartTime != default ? targetStart - a.StartTime : TimeSpan.Zero;
+            DisplayObject.Body.PlotSeries.ForEach(s => s.StartTime = s.StartTime != default ? s.StartTime + delta : targetStart);
+            UpdateTimeSelection();
+            return;
         }
+
+
+   private void UpdateTimeSelection()
+    {
+        if (IsMultiX)
+        {
+            var dur = GetTimeSpan();
+            foreach (var s in DisplayObject.Body.PlotSeries)
+            {
+                if (s.StartTime == default) s.StartTime = _startTime;
+                s.StopTime = s.StartTime + dur;
+            }
+            SyncActiveTimeWindow();
+            DisplayObject.Body.StartTime = _startTime;
+            DisplayObject.Body.StopTime = _endTime;
+            _ = ApplyMultiXXScales();
+            return;
+        }
+
+    private async Task ApplyMultiXXScales()
+    {
+        foreach (var s in DisplayObject.Body.PlotSeries)
+        {
+            await UpdateSeriesTimescale(s.Id, s.StartTime, s.StopTime);
+        }
+    }
+
