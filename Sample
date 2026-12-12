@@ -1,3 +1,4 @@
+
 export function AddNonStackedSeries(id, seriesConfigs: SeriesConfiguration[]) {
     let chartDesc: ChartDescriptor = chartMap[id];
     if (!chartDesc) return;
@@ -22,14 +23,6 @@ export function AddNonStackedSeries(id, seriesConfigs: SeriesConfiguration[]) {
             options.yAxis = yAxis;
         }
 
-        if (chartDesc.cfg.multipleXAxis) {
-            const xAxis = SetupMultiXAxis(chartDesc, chart, seriesConfig, dateOrigin);
-            if (xAxis && xAxis !== chart.getDefaultAxisX()) {
-                options.xAxis = xAxis;
-                if (yAxis) options.yAxis = yAxis;
-            }
-        }
-
         let seriesState = new SeriesState();
         seriesState.showLiveSeries = true;
 
@@ -48,15 +41,13 @@ export function AddNonStackedSeries(id, seriesConfigs: SeriesConfiguration[]) {
             chartMap[id].series = [];
         }
 
-        if (!chartDesc.cfg.multipleXAxis) {
-            if (index != seriesArray.length - 1) {
-                series.live.axisX.setThickness(0);
-                series.live.axisX.setTickStrategy(AxisTickStrategies.Empty);
-            } else {
-                // The last chart. Adjust time zone, as LC interprets dateOrigin as local time for x-axis
-                SetXAxisDateTimeTickStrategy(series.live.chart.getDefaultAxisX(), dateOrigin);
-                series.live.chart.getDefaultAxisX().setThickness(40);
-            }
+        if (index != seriesArray.length - 1) {
+            series.live.axisX.setThickness(0);
+            series.live.axisX.setTickStrategy(AxisTickStrategies.Empty);
+        } else {
+            // The last chart. Adjust time zone, as LC interprets dateOrigin as local time for x-axis
+            SetXAxisDateTimeTickStrategy(series.live.chart.getDefaultAxisX(), dateOrigin);
+            series.live.chart.getDefaultAxisX().setThickness(40);
         }
 
         chartDesc.series.push(series);
@@ -67,14 +58,11 @@ export function AddNonStackedSeries(id, seriesConfigs: SeriesConfiguration[]) {
         });
 
         series.live.axisX.addEventListener('intervalchange', (event) => {
-            if (chartDesc.cfg.multipleXAxis) {
-                SyncMultiXAxes(chartDesc, series.live.axisX, event.start, event.end);
-            }
             let dateOriginTime = dateOrigin.getTime();
-            NotifyTimeBoundariesUpdated(chartDesc, event, dateOriginTime, chartDesc.cfg.multipleXAxis ? seriesConfig.id : undefined);
+            NotifyTimeBoundariesUpdated(chartDesc, event, dateOriginTime);
         });
 
-        series.live.axisY?
+        series.live.axisY
             .setAnimationsEnabled(false)
             .setScrollStrategy(undefined)
             .setIntervalRestrictions(undefined)
@@ -99,8 +87,8 @@ export function AddNonStackedSeries(id, seriesConfigs: SeriesConfiguration[]) {
             });
     });
 
-    chart.getDefaultAxisX()
-        ?.setAnimationsEnabled(false)
+    chart.axisX
+        .setAnimationsEnabled(false)
         .setScrollStrategy(undefined)
         .setIntervalRestrictions(undefined);
 
@@ -110,3 +98,98 @@ export function AddNonStackedSeries(id, seriesConfigs: SeriesConfiguration[]) {
     AddCustomCalibrationLabels(chartDesc);
     AddMarkerCallbacks(chartDesc, chart);
 }
+
+// Dedicated series setup for Multiple X-Axis mode (shared Y, separate X-axis per series).
+export function AddMultiXSeries(id, seriesConfigs: SeriesConfiguration[]) {
+    let chartDesc: ChartDescriptor = chartMap[id];
+    if (!chartDesc) return;
+
+    let chart = chartDesc.chart as ChartXY;
+    chart.setTitle("")
+        .setSeriesBackgroundFillStyle(blackSolidFill)
+        .setSeriesHighlightOnHover(false);
+
+    if (seriesConfigs.length > 0) AddCursorChart(dateOrigin, chart, seriesConfigs[0]);
+
+    const yAxis = chart.getDefaultAxisY();
+    if (chartDesc.series == undefined) {
+        chartDesc.series = [];
+    }
+
+    seriesConfigs.forEach((seriesConfig) => {
+        let options: PointLineAreaSeriesOptions = {};
+        const xAxis = SetupMultiXAxis(chartDesc, chart, seriesConfig, dateOrigin);
+        if (xAxis && xAxis !== chart.getDefaultAxisX()) {
+            options.xAxis = xAxis;
+            if (yAxis) options.yAxis = yAxis;
+        }
+
+        let seriesState = new SeriesState();
+        seriesState.showLiveSeries = true;
+
+        let serie = new ParamSeries(
+            {
+                live: CreateLiveSeries(dateOrigin, seriesConfig, seriesState, chart, options),
+                range: CreateAreaRangeSeries(dateOrigin, seriesConfig, chart, chartDesc.cfg.areaRange, options),
+                hist: CreateHistSeries(dateOrigin, seriesConfig, chart, chartDesc.cfg.showHist, options)
+            },
+            seriesConfig,
+            seriesState,
+            chart
+        );
+
+        chartDesc.series.push(serie);
+
+        serie.live.axisY.addEventListener('intervalchange', (event) => {
+            AddMinMaxTick(serie, serie.live.axisY, event.start, event.end);
+        });
+
+        serie.live.axisX.addEventListener('intervalchange', (event) => {
+            SyncMultiXAxes(chartDesc, serie.live.axisX, event.start, event.end);
+            let dateOriginTime = dateOrigin.getTime();
+            NotifyTimeBoundariesUpdated(chartDesc, event, dateOriginTime, seriesConfig.id);
+        });
+    });
+
+    yAxis
+        .setAnimationsEnabled(false)
+        .setScrollStrategy(undefined)
+        .setIntervalRestrictions(undefined)
+        .setUserInteractions({
+            restoreDefault: { doubleClick: false },
+            zoom: {
+                lmb: { drag: false },
+                rmb: { drag: false },
+                wheel: { mode: "toward-pointer" },
+                mmb: { drag: false }
+            },
+            pan: {
+                lmb: { drag: false },
+                rmb: {},
+                mmb: { drag: false }
+            },
+            rectangleZoom: {
+                lmb: {},
+                rmb: false,
+                mmb: false
+            }
+        });
+
+    chart.getDefaultAxisX()
+        .setAnimationsEnabled(false)
+        .setScrollStrategy(undefined)
+        .setIntervalRestrictions(undefined);
+
+    SetCustomUserInteractions(chart);
+    SetChartCustomEventListeners(chartDesc);
+
+    AddCustomCalibrationLabels(chartDesc);
+    AddMarkerCallbacks(chartDesc, chart);
+}
+
+
+
+-----------------------------------------------------------
+
+
+
