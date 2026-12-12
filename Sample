@@ -1,58 +1,112 @@
-    private async Task SetChartMode(PlotChartMode mode)
-    {
-        if (mode == CurrentChartMode) return;
+export function AddNonStackedSeries(id, seriesConfigs: SeriesConfiguration[]) {
+    let chartDesc: ChartDescriptor = chartMap[id];
+    if (!chartDesc) return;
 
-        if (DisplayObject.Body.MultipleXAxisMode || mode == PlotChartMode.MultipleXAxes)
-        {
-            _renderInProgress = true;
-            CancelRequest(false);
-            if (mode != PlotChartMode.Stacked) _syncCursorEnabled = false;
+    let chart = chartDesc.chart as ChartXY;
+    chart.setTitle("")
+        .setSeriesBackgroundFillStyle(blackSolidFill)
+        .setSeriesHighlightOnHover(false);
 
-            DisplayObject.Body.StackedMode = mode == PlotChartMode.Stacked;
-            DisplayObject.Body.SharedYAxis = mode == PlotChartMode.UnstackedSharedY || mode == PlotChartMode.MultipleXAxes;
-            DisplayObject.Body.MultipleXAxisMode = mode == PlotChartMode.MultipleXAxes;
+    if (seriesConfigs.length > 0) AddCursorChart(dateOrigin, chart, seriesConfigs[0]);
 
-            if (IsMultiX)
-            {
-                DisplayObject.Body.PlotSeries.ForEach(s => { s.StartTime = _startTime; s.StopTime = _endTime; });
-                _selectedSeriesId = DisplayObject.Body.PlotSeries.FirstOrDefault()?.Id;
+    seriesConfigs.forEach((seriesConfig, index, seriesArray) => {
+        let options: PointLineAreaSeriesOptions = {};
+        let yAxis = chart.getDefaultAxisY();
+        if (!chartDesc.cfg.sharedY && chart.getDefaultAxisY() !== undefined) {
+            yAxis = chart.addAxisY({ type: "linear-highPrecision" });
+            yAxis.setStrokeStyle(new SolidLine({
+                thickness: 1,
+                fillStyle: whiteSolidFill
+            }));
+
+            options.yAxis = yAxis;
+        }
+
+        if (chartDesc.cfg.multipleXAxis) {
+            const xAxis = SetupMultiXAxis(chartDesc, chart, seriesConfig, dateOrigin);
+            if (xAxis && xAxis !== chart.getDefaultAxisX()) {
+                options.xAxis = xAxis;
+                if (yAxis) options.yAxis = yAxis;
             }
-            else
+        }
+
+        let seriesState = new SeriesState();
+        seriesState.showLiveSeries = true;
+
+        let series = new ParamSeries(
             {
-                SyncActiveTimeWindow();
-                DisplayObject.DeduplicateSeriesKeepFirst();
-                _selectedSeriesId = null;
-                _showSeriesTimeDropdown = false;
+                live: CreateLiveSeries(dateOrigin, seriesConfig, seriesState, chart, options),
+                range: CreateAreaRangeSeries(dateOrigin, seriesConfig, chart, chartDesc.cfg.areaRange, options),
+                hist: CreateHistSeries(dateOrigin, seriesConfig, chart, chartDesc.cfg.showHist, options)
+            },
+            seriesConfig,
+            seriesState,
+            chart
+        );
+
+        if (chartMap[id].series == undefined) {
+            chartMap[id].series = [];
+        }
+
+        if (!chartDesc.cfg.multipleXAxis) {
+            if (index != seriesArray.length - 1) {
+                series.live.axisX.setThickness(0);
+                series.live.axisX.setTickStrategy(AxisTickStrategies.Empty);
+            } else {
+                // The last chart. Adjust time zone, as LC interprets dateOrigin as local time for x-axis
+                SetXAxisDateTimeTickStrategy(series.live.chart.getDefaultAxisX(), dateOrigin);
+                series.live.chart.getDefaultAxisX().setThickness(40);
             }
-
-            await DisposePlot();
-            await CreatePlot();
-            await AddSeries(DisplayObject.Body.PlotSeries);
-            if (IsMultiX) await ApplyMultiXXScales(); else UpdateXAxisScale(_startTime, _endTime);
-            UpdateYAxisScale();
-            SetCursorInterop();
-            SetMinMaxValuesVisibleInterop();
-            _ = ApplyAutoscrollConfig();
-            _ = _applyFontSize();
-            _legendComponent?.RenderLegend();
-            Request(RequestDebounceTimeMs, DisplayObject.Body.RequestType);
-            DisplayUnsaved();
-            _sessionManager.UpdateDisplay(DisplayObject);
-            _renderInProgress = false;
-            StateHasChanged();
-            return;
         }
 
-        var targetStacked = mode == PlotChartMode.Stacked;
-        var targetSharedY = mode == PlotChartMode.UnstackedSharedY;
+        chartDesc.series.push(series);
 
-        if (DisplayObject.Body.StackedMode != targetStacked)
-        {
-            DisplayObject.Body.SharedYAxis = targetSharedY;
-            await ToggleStackedMode();
-        }
-        else if (DisplayObject.Body.SharedYAxis != targetSharedY)
-        {
-            await ToggleSharedYAxisMode();
-        }
-    }
+        series.live.axisY.addEventListener('intervalchange', (event) => {
+            // Recreate labels at min and max position
+            AddMinMaxTick(series, series.live.axisY, event.start, event.end);
+        });
+
+        series.live.axisX.addEventListener('intervalchange', (event) => {
+            if (chartDesc.cfg.multipleXAxis) {
+                SyncMultiXAxes(chartDesc, series.live.axisX, event.start, event.end);
+            }
+            let dateOriginTime = dateOrigin.getTime();
+            NotifyTimeBoundariesUpdated(chartDesc, event, dateOriginTime, chartDesc.cfg.multipleXAxis ? seriesConfig.id : undefined);
+        });
+
+        series.live.axisY?
+            .setAnimationsEnabled(false)
+            .setScrollStrategy(undefined)
+            .setIntervalRestrictions(undefined)
+            .setUserInteractions({
+                restoreDefault: { doubleClick: false },
+                zoom: {
+                    lmb: { drag: false },
+                    rmb: { drag: false },
+                    wheel: { mode: "toward-pointer" },
+                    mmb: { drag: false }
+                },
+                pan: {
+                    lmb: { drag: false },
+                    rmb: {},
+                    mmb: { drag: false }
+                },
+                rectangleZoom: {
+                    lmb: {},
+                    rmb: false,
+                    mmb: false
+                }
+            });
+    });
+
+    chart.getDefaultAxisX()
+        ?.setAnimationsEnabled(false)
+        .setScrollStrategy(undefined)
+        .setIntervalRestrictions(undefined);
+
+    SetCustomUserInteractions(chart);
+    SetChartCustomEventListeners(chartDesc);
+
+    AddCustomCalibrationLabels(chartDesc);
+    AddMarkerCallbacks(chartDesc, chart);
+}
