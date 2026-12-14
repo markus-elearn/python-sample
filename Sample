@@ -1,25 +1,81 @@
 
- public DvSeries RemoveSeries(DvSeries series)
+
+    private enum PlotChartMode { Stacked, UnstackedMultipleY, UnstackedSharedY, MultipleXAxes }
+
+    private PlotChartMode CurrentChartMode =>
+        DisplayObject.Body.MultipleXAxisMode ? PlotChartMode.MultipleXAxes :
+        DisplayObject.Body.StackedMode ? PlotChartMode.Stacked :
+        DisplayObject.Body.SharedYAxis ? PlotChartMode.UnstackedSharedY :
+        PlotChartMode.UnstackedMultipleY;
+
+    private async Task SetChartMode(PlotChartMode mode)
+    {
+        if (mode == CurrentChartMode) return;
+
+        var multiX = mode == PlotChartMode.MultipleXAxes;
+        var stacked = mode == PlotChartMode.Stacked;
+
+        if (multiX)
+            DisplayObject.Body.PlotSeries.ForEach(s => s.StartTime = _startTime); // every row starts at the main time bar start time
+        else
+            DisplayObject.DeduplicateSeriesKeepFirst(); // other modes: one row per parameter (nothing removed if there are no repeats)
+
+        // Multiple Y <-> Shared Y only: keep the existing light update, no full rebuild needed
+        if (!multiX && !DisplayObject.Body.MultipleXAxisMode && stacked == DisplayObject.Body.StackedMode)
         {
-            Body.PlotSeries.Remove(series); // removes only this row, other rows of the same parameter stay
-
-            if (!IsDisplaySubscribing(series.Parameter.Key)) // last row of this parameter removed
-            {
-                RemoveParameter(series.Parameter.Key);
-            }
-
-            return series;
+            await ToggleSharedYAxisMode();
+            return;
         }
 
+        DisplayObject.Body.MultipleXAxisMode = multiX;
+        DisplayObject.Body.StackedMode = stacked;
+        DisplayObject.Body.SharedYAxis = mode == PlotChartMode.UnstackedSharedY;
+        await RebuildChart();
+    }
 
-    public List<DvSeries> DeduplicateSeriesKeepFirst()
+    // ---------- Multiple X axes mode ----------
+    // Each row (DvSeries) has its own StartTime and its own time axis.
+    // All rows use the duration from the main time bar.
+
+    // start time edited in the dropdown -> only this row's time axis changes
+    private void SeriesStartTimeChanged(DvSeries series, ChangeEventArgs args)
+    {
+        if (!DateTime.TryParse(args?.Value?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var newStart))
         {
-            // for each parameter, every row after the first one is removed
-            var removed = Body.PlotSeries.GroupBy(s => s.Parameter.Key).SelectMany(g => g.Skip(1)).ToList();
-            removed.ForEach(s => Body.PlotSeries.Remove(s));
-            return removed;
+            Console.WriteLine("Invalid date time input: " + args?.Value);
+            return;
         }
 
+        series.StartTime = newStart.ToUniversalTime();
+        UpdateXAxisScale(_startTime, _endTime);
+        DisplayUnsaved();
+    }
+
+    // was ToggleStackedMode: the mode flags are already set by SetChartMode, so just dispose what was plotted and create from scratch
+    private async Task RebuildChart()
+    {
+        _renderInProgress = true;
+
+        await DisposePlot();
+        await CreatePlot();
+        await AddSeries(DisplayObject.Body.PlotSeries);
+
+        // Set the axis boundaries, for stacked plots this must be done after creating the series.
+        UpdateXAxisScale(_startTime, _endTime);
+        UpdateYAxisScale();
+
+        // Request historical data
+        Request(RequestDebounceTimeMs, DisplayObject.Body.RequestType);
+
+        // Cursor always needs to be disabled/enabled after adding series, since they are created together
+        SetCursorInterop();
+        SetMinMaxValuesVisibleInterop();
+        _ = _applyFontSize();
+
+        _renderInProgress = false;
+        StateHasChanged();
+        DisplayUnsaved();
+    }
 
 ----------------------------------------------------
 
