@@ -1,3 +1,28 @@
+
+ public DvSeries RemoveSeries(DvSeries series)
+        {
+            Body.PlotSeries.Remove(series); // removes only this row, other rows of the same parameter stay
+
+            if (!IsDisplaySubscribing(series.Parameter.Key)) // last row of this parameter removed
+            {
+                RemoveParameter(series.Parameter.Key);
+            }
+
+            return series;
+        }
+
+
+    public List<DvSeries> DeduplicateSeriesKeepFirst()
+        {
+            // for each parameter, every row after the first one is removed
+            var removed = Body.PlotSeries.GroupBy(s => s.Parameter.Key).SelectMany(g => g.Skip(1)).ToList();
+            removed.ForEach(s => Body.PlotSeries.Remove(s));
+            return removed;
+        }
+
+
+----------------------------------------------------
+
 plot.razor
 
 @using System.Drawing
