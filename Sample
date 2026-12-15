@@ -1,4 +1,51 @@
+In this last step I changed how the time axis gets its color when you save the series configuration popup. It touches three files, and nothing has been built or run yet.
 
+Before: popup save → SetLiveSerieColor → colors the line, then the axis as its last step, only if a flag was set.
+Now: popup save → SetLiveSerieColor colors the line, then a separate call, SetMultiXAxisColor, colors the axis.
+
+1. Plot.razor: added at the end of UpdateSeriesPropertiesCallback
+
+
++        if (DisplayObject.Body.MultipleXAxisMode)
++        {
++            // after all color changes above, so it covers one row and "randomize all"
++            DisplayObject.Body.PlotSeries.ForEach(s => _ = ApplyMultiXAxisColor(s));
++        }
+2. PlotInterop.cs: new method that calls the JS
+
+
++        // Multiple X axes mode: time axis gets the live color of its row
++        private async Task ApplyMultiXAxisColor(DvSeries series)
++        {
++            try
++            {
++                await _jsRuntime.InvokeVoidAsync("PlotStubs.SetMultiXAxisColor", _plotDivId, series.Id.ToString(), series.LineColorLiveTmHex);
++            }
++            catch (JSException ex)
++            {
++                Console.WriteLine($"Error applying time axis color for series {series.Id}: {ex.Message}");
++            }
++        }
+3. PlotStubs.ts: new function added, old call removed
+
+
++// live color changed in the series configuration popup -> recolor this row's time axis
++export function SetMultiXAxisColor(id, seriesId: string, color: string) {
++    const serie = chartMap[id]?.series?.find(s => s.cfg.id == seriesId);
++    if (!serie) return;
++    serie.cfg.lineColorLiveTmHex = color;
++    StyleMultiXAxis(serie.live.axisX, serie.cfg);
++}
+
+ export function SetLiveSerieColor(id, param, color, seriesId: string = null) {
+     ...
+     AddCustomPointPaletteFill(serie.live, ColorHEX(serie.cfg.lineColorLiveTmHex));
+-
+-    // Multiple X axes mode: the time axis follows the line color
+-    if (chartDesc.cfg?.multipleXAxis) StyleMultiXAxis(serie.live.axisX, serie.cfg);
+ }
+StyleMultiXAxis, which does the actual coloring of the axis line, tick labels and title, is unchanged. The other chart modes don't make the new call.
+--------------------------------------------------------
 
     private enum PlotChartMode { Stacked, UnstackedMultipleY, UnstackedSharedY, MultipleXAxes }
 
