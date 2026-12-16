@@ -1,12 +1,4 @@
-<div @key="series.Id" class="d-flex align-items-center py-1">
-+                                    <span class="flex-grow-1 me-3">@series.Parameter.Key.Sat - @series.Parameter.Key.Mnemonic</span>
-+                                    <span class="bi bi-circle-fill me-1" title="Live color" style="color:@series.LineColorLiveTmHex"></span>
-+                                    <span class="bi bi-circle-fill me-3" title="Historical color" style="color:@series.LineColorHistTmHex"></span>
-+                                    <input class="text-white bg-black border-white-solid" size="20" type="text" title="Start date (UTC)"
-                                            value="@series.StartTime.ToString(TimeUtils.FullDateTimeStringFormat)"
-                                            @onchange="args => SeriesStartTimeChanged(series, args)" />
-+                                    <span class="mx-1">-</span>
-+                                    @* end date = start date + shared duration, so it is read only *@
-+                                    <input class="text-white bg-darkgrey border-white-solid" size="20" type="text" title="End date (start date + duration)" disabled
-+                                           value="@series.StopTime.ToString(TimeUtils.FullDateTimeStringFormat)" />
-                                 </div>
+ // Multiple X axes mode passes the row, so its own time range is used instead of the main time bar
++            var start = TimeUtils.ToUnixEpochMilli(series?.StartTime ?? _startTime);
++            var end = TimeUtils.ToUnixEpochMilli(series?.StopTime ?? _endTime);
++            var seriesId = series?.Id.ToString();
