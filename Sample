@@ -15,3 +15,89 @@ Active row in the main time bar, chosen from the popup
 Main bar Start Time edits the active row
 Pan buttons move all rows
 Autoscroll and ReCenter (deferred)
+
+------------------------------------------------------------------
+
+original
+
+Multiple X-Axis Mode
+Business and User Requirements | Current Scope and Future Enhancements
+1. Purpose
+•	Allow users to compare different telemetry parameters, or the same parameter across different time periods, within a single chart.
+•	Each parameter occurrence has its own time axis and Start Time; all occurrences share one value axis and one Duration.
+2. Chart Mode
+•	Provide a new option named “Multiple X Axes (Shared Y)”.
+•	Show all selected parameters together in one chart, with a separate time axis for each and one common value axis.
+•	Keep the existing chart modes working as before.
+3. Adding and Removing Parameters
+•	Allow different parameters and repeated occurrences of the same parameter only in this mode.
+•	Allow repeated occurrences to be added through drag and drop.
+•	Show each occurrence as a separate row, even if the parameter name is identical.
+•	New rows initially use the active parameter’s time window, or the first parameter’s window if none is active.
+•	Removing a row removes only that occurrence, not other occurrences of the same parameter.
+4. Ordering and Colors
+•	Keep the same order in the top parameter list, chart time axes, and Start Time dropdown.
+•	Moving a row up or down updates the order everywhere.
+•	Show each time axis in the same color as its corresponding plotted line.
+•	Changing a line color also changes its time-axis color.
+5. Main Time Bar
+•	Keep the existing main time bar with Start Time, End Time, and Duration.
+•	Initially show the first parameter’s time window.
+•	When another parameter is selected, show that parameter’s Start Time and End Time.
+•	Start Time is editable; End Time is read-only and equals Start Time plus Duration.
+•	Editing Start Time changes only the selected parameter.
+•	If the selected row is deleted, select the first remaining row.
+6. Start Time Dropdown
+•	Provide a compact dropdown near the main time bar, visible only in Multiple X-Axis Mode.
+•	List every parameter occurrence in the same order as the top parameter list.
+•	Each row shows an editable Start Time field. A color dot is NOT required in this release.
+•	Show the parameter name (Satellite - Mnemonic) when the user hovers over the row.
+•	Selecting or editing a row makes it the active parameter and updates the main time bar.
+•	Editing a row’s Start Time changes only its own chart time window and displayed historical data.
+7. Shared Duration
+•	Use one common Duration for every parameter occurrence.
+•	Changing Duration keeps each parameter’s Start Time unchanged and recalculates its End Time.
+•	Update all time axes and the displayed data to reflect the new Duration.
+•	Example: with a one-hour Duration, 10:00–11:00 and 08:00–09:00 become 10:00–12:00 and 08:00–10:00 when Duration changes to two hours.
+8. Zoom
+•	Allow zooming on any time axis.
+•	Zooming changes the common Duration for all parameters.
+•	The zoomed axis follows the user’s zoomed window; other axes retain their Start Times and adjust their End Times.
+•	The main time bar shows the updated Duration.
+9. Pan Left, Pan Right, and Drag-Pan
+•	Moving the chart backward or forward, including by dragging, moves all time axes by the same amount.
+•	Keep Duration and the relative time offsets between parameters unchanged.
+•	Example: a one-hour move forward changes 10:00–12:00 and 08:00–10:00 into 11:00–13:00 and 09:00–11:00.
+9.1 Autoscroll and ReCenter
+•	Autoscroll: When added, it should shift all time axes together while preserving Duration and relative offsets.
+•	ReCenter: When added, it should bring the selected parameter’s End Time to the current time and shift other axes by the same amount.
+
+10. Live and Historical Data
+•	Live telemetry continues to work for all occurrences of a parameter.
+•	Each occurrence displays historical data for its own time window.
+•	The same parameter can be shown for yesterday and today simultaneously.
+•	Changing one Start Time refreshes only that occurrence; changing Duration or panning refreshes all affected occurrences.
+•	Older results must not replace newer data after a time-window change.
+11. Switching Chart Modes
+•	When entering Multiple X-Axis Mode, keep the existing parameters and order, initialize their time windows from the current chart, and select the first row.
+•	When leaving this mode, retain only the first/topmost occurrence of each repeated parameter and remove later duplicates.
+•	Preserve the order of remaining parameters and return to the selected mode’s normal behavior.
+12. Unavailable Options
+•	Disable Sync Cursor, Show Downsampling Label, and Apply X-Axis Configuration to All Plots in Multiple X-Axis Mode.
+•	Restore their normal availability when changing to another mode.
+•	Sync Cursor should be available only in Stacked Mode.
+13. Saving and Reopening
+•	Save and restore the chart mode, parameter occurrences, order, colors, individual Start and End Times, and shared Duration.
+•	Reopen the chart with the correct time axes and data windows.
+•	Previously saved charts must continue to open normally.
+
+14. Acceptance Checklist
+•	Duplicate parameters can be added, independently edited, reordered, and deleted.
+•	Each occurrence has its own colored time axis; all share one value axis.
+•	Dropdown and main time bar correctly reflect the selected occurrence.
+•	Start Time changes affect only one occurrence; Duration and zoom apply consistently across all.
+•	Pan moves all axes together without changing relative offsets.
+•	Live and historical data display correctly for repeated parameters.
+•	Switching modes removes later duplicates and preserves existing modes.
+•	Saving and reopening restores the chart correctly.
+•	Autoscroll and ReCenter are explicitly deferred.
