@@ -1,4 +1,17 @@
- // Multiple X axes mode passes the row, so its own time range is used instead of the main time bar
-+            var start = TimeUtils.ToUnixEpochMilli(series?.StartTime ?? _startTime);
-+            var end = TimeUtils.ToUnixEpochMilli(series?.StopTime ?? _endTime);
-+            var seriesId = series?.Id.ToString();
+4th chart mode, with switching between modes
+One shared Y axis, one time axis per row (default color, fixed height)
+Same parameter can be dropped many times; leaving the mode keeps only the first
+Start Time per row, shared Duration
+popup to edit each row's start time
+History request and worker per row
+Live data goes to all matching rows
+Color change updates the right row
+Removing a row (rebuilds the chart)
+Autoscroll, ReCenter and Apply to All hidden; Sync Cursor disabled
+Save/reopen
+
+----
+Active row in the main time bar, chosen from the popup
+Main bar Start Time edits the active row
+Pan buttons move all rows
+Autoscroll and ReCenter (deferred)
